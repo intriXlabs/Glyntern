@@ -17,3 +17,15 @@ idea is preety simple **don't track coordinate track the rectangle**
 as soon no rectangle found inside the window then it is out of window and we can stop rendering it
 
 DEV TIP by me: don't kill it, instead return -2 or any code so later dev decides wether to deconstruct it or not, because it can be used for other things like lanterns in the background or something else.
+
+## last write
+as usual i didn;t write during code - comments are there all over..
+if any bug came it can be mostly about nextFrame() or draw() function, so check them first..
+for now both in perfect condition and working fine, but if any bug came then check them first.
+
+NOTE: system is 0-index based and positionHelper is converting it to 1-index based for better understanding of the position of lanterns in the window.
+
+## DEVELOPMENT TIP
+focus on only two places - nextFrame() and draw() function, because they are the main logic of the code.
+
+everything other is just variable and helper methods to make it easy to use and understand.

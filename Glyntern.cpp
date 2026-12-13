@@ -56,6 +56,20 @@ private:
     std::vector<rgb> ballonIllumationGradient, elementIllumationGradient;
 
 private:
+    // floats for every dimension of lantern - needed
+    float currentRowFloat = 0.0f, currentColFloat = 0.0f; // current position of the lantern
+    float endRowFloat = 0.0f, endColFloat = 0.0f; // end position of the lantern
+
+    // physics simulation here
+    int iterationCount = 0; // to keep track of the current iteration count
+
+    float howMuchToMoveTopPerIteration = 0.5f; // how much to move the lantern up per iteration
+    // wind simulation - it is gonna be used to move the lantern left and right
+    float howMuchToMoveLeftPerIteration = 0.2f; // how much to move the lantern left per iteration
+    // right one - btw yeah winds can crash eachother too means left and right winds can cancel eachother out and it is gonna be used to move the lantern left and right
+    float howMuchToMoveRightPerIteration = 0.5f; // how much to move the lantern right per iteration
+    // gravity - how much lantern try cancel top lift, 2 coz it is gonna be used to simulate bit of weight
+    float howMuchToMoveDownPerIteration = 0.2f; // how much to move the lantern down per iteration
 
 private:
     // these are varibale to keep track of the current illumination index for the lantern and the element inside it
@@ -160,7 +174,7 @@ private:
     }
 
     std::string positionHelper(int row, int col) {
-        return "\033[" + std::to_string(row) + ";" + std::to_string(col) + "H";
+        return "\033[" + std::to_string(row+1) + ";" + std::to_string(col+1) + "H";
     }
 
     std::string convertColorToBgString(rgb color) {
@@ -174,27 +188,39 @@ private:
 
     // draw the lantern
     void draw() {
+
         masterString.clear();
 
-        // line 0: top rim, no illumination
+        // Entire rectangle must be inside terminal boundaries.
+        if (startRow < 0 || startCol < 0 ||
+            startRow + 4 > terminalRows ||
+            startCol + 3 > terminalCols)
+            return;
+
+        // Line 0: top rim
         masterString += positionHelper(startRow, startCol)
                     + convertColorToFgString(ballonColor)
                     + line[0] + "\033[0m";
 
-        // lines 1 & 2: per-glyph illumination from the gradient
+        // Lines 1 and 2: balloon illumination
         for (int rowOff = 1; rowOff <= 2; ++rowOff) {
+
             masterString += positionHelper(startRow + rowOff, startCol);
+
             const std::string& src = line[rowOff];
             int glyphIdx = 0;
-            for (size_t i = 0; i < src.size(); ) {
-                // walk one UTF-8 codepoint (all your glyphs are 3-byte)
+
+            for (size_t i = 0; i < src.size();) {
+
                 size_t len = (unsigned char)src[i] < 0x80 ? 1
                         : ((unsigned char)src[i] >> 5) == 0x6 ? 2
                         : ((unsigned char)src[i] >> 4) == 0xE ? 3
                         : 4;
 
                 rgb bg = ballonIllumationGradient[
-                    (ballonIllumationIndex + glyphIdx) % ballonIllumationGradient.size()];
+                    (ballonIllumationIndex + glyphIdx) %
+                    ballonIllumationGradient.size()
+                ];
 
                 masterString += convertColorToFgString(ballonColor)
                             + convertColorToBgString(bg)
@@ -203,36 +229,64 @@ private:
                 i += len;
                 ++glyphIdx;
             }
+
             masterString += "\033[0m";
         }
 
-        // line 3: wire / element / wire — split by UTF-8 codepoint, not byte
+        // Line 3: wire / element / wire
         masterString += positionHelper(startRow + 3, startCol);
-        {
-            const std::string& src = line[3];
-            // glyph 0: wire
-            masterString += wireColorString + src.substr(0, 3);
-            // glyph 1: element (fg illumination)
-            masterString += convertColorToFgString(
-                elementIllumationGradient[elementIllumationIndex % elementIllumationGradient.size()]
-            ) + src.substr(3, 3);
-            // glyph 2: wire
-            masterString += wireColorString + src.substr(6, 3);
-        }
+
+        const std::string& src = line[3];
+
+        masterString += wireColorString + src.substr(0, 3);
+
+        masterString += convertColorToFgString(
+            elementIllumationGradient[
+                elementIllumationIndex % elementIllumationGradient.size()
+            ]
+        ) + src.substr(3, 3);
+
+        masterString += wireColorString + src.substr(6, 3);
+
         masterString += "\033[0m";
+    }
+
+    void drawCleanSpace() {
+        // drawing a empty space to clean the previous lantern position
+        std::cout << "\033[0m"; // Reset terminal colors to default
+        for (int row = startRow; row < endRow; ++row) {
+            std::cout << positionHelper(row, startCol);
+            for (int col = startCol; col < endCol; ++col) {
+                std::cout << " "; // print a space to clear the previous lantern position
+            }
+        }
     }
 
 public:
     Glyntern(int startRow, int startCol){
 
+        if(!fetchTerminalDimensions()) {
+            std::cerr << "Error: Unable to fetch terminal dimensions." << std::endl;
+            return;
+        }
+
         // bit of safety
-        if (startRow < 0 || startCol < 0) {
+        if ((startRow < 0 || startCol < 0) || (height <= 0 || width <= 0)) {
             std::cerr << "Error: startRow and startCol must be non-negative." << std::endl;
+            return;
+        }
+
+        // terminal check
+        if (startRow + height > terminalRows || startCol + width > terminalCols) {
+            std::cerr << "Error: Lantern dimensions exceed terminal size." << std::endl;
             return;
         }
             
         this->startRow = startRow;
         this->startCol = startCol;
+
+        currentRowFloat = static_cast<float>(startRow);
+        currentColFloat = static_cast<float>(startCol);
 
         // yeah just this but know to change height width if you change the model in line[] array
         endRow = startRow + height;
@@ -251,31 +305,122 @@ public:
         // fg because element is small and fg is needed
         elementIllumationColorString = convertColorToFgString(elementIllumationGradient[elementIllumationIndex]);
 
-        // terminal dimension fetch
-        if (!fetchTerminalDimensions()) {
-            std::cerr << "Error: Unable to fetch terminal dimensions." << std::endl;
-            return;
-        }
-
         draw(); // draw the lantern and save it in masterString
 
         std::cout << masterString; // print the master string to the terminal, no write needed and i know i can but std::cout is enough for our case, you can use 
         // but it is linyux specific and i want to keep it simple and easy to usable for windows and linux both, so i am using std::cout only
 
+        init = true; // set the init flag to true after successful initialization
     }
 
     // destructor to reset terminal colors when the object is destroyed
     ~Glyntern() {
         std::cout << "\033[0m"; // Reset terminal colors to default
     }
-
+    
     int nextFrame() {
+
+        if(init == false) {
+            std::cerr << "Error: Glyntern object not initialized properly." << std::endl;
+            return -1; // Error code for uninitialized object
+        }
+
+        // preparing clean space for the next frame
+        drawCleanSpace();
+
+        // --- 1. apply the four direction values directly ---
+        float deltaRow = (float)howMuchToMoveDownPerIteration
+                    - (float)howMuchToMoveTopPerIteration;   // down positive, up negative
+        float deltaCol = (float)howMuchToMoveRightPerIteration
+                    - (float)howMuchToMoveLeftPerIteration;  // right positive, left negative
+
+        currentRowFloat += deltaRow;
+        currentColFloat += deltaCol;
+
+        // --- 2. "totally disappeared" check on the INTEGER rect draw() uses ---
+        int drawRow = (int)(currentRowFloat + 0.5f);
+        int drawCol = (int)(currentColFloat + 0.5f);
+
+        int rectTop    = drawRow;
+        int rectBottom = drawRow + height - 1;
+        int rectLeft   = drawCol;
+        int rectRight  = drawCol + width  - 1;
+
+        bool fullyAbove = (rectBottom < 0);
+        bool fullyBelow = (rectTop >= terminalRows);
+        bool fullyLeft  = (rectRight < 0);
+        bool fullyRight = (rectLeft >= terminalCols);
+
+        if (fullyAbove || fullyBelow || fullyLeft || fullyRight) {
+            return -2;
+        }
+
+        // --- 3. commit rounded position for draw() ---
+        startRow = drawRow;
+        startCol = drawCol;
+        endRow   = startRow + height;
+        endCol   = startCol + width;
+
+        // --- 4. advance illumination ---
+        ballonIllumationIndex  = (ballonIllumationIndex + 1) % 16;
+        int flick = (iterationCount * 7 + 3) % 4;
+        elementIllumationIndex = (elementIllumationIndex + 1 + flick) % 16;
+
+        // --- 5. render ---
+        draw();
+        std::cout << masterString << std::flush;
+
+        ++iterationCount;
+        return 0;
+    }
+private:
+    rgb convertHexToRGB(std::string hexCode) {
+        if(hexCode.length() != 7 || hexCode[0] != '#') {
+            std::cerr << "Error: Invalid hex code format. Expected format: #RRGGBB" << std::endl;
+            return {0, 0, 0}; // Return black as a default color
+        }
+        rgb color;
+        color.r = std::stoi(hexCode.substr(1, 2), nullptr, 16);
+        color.g = std::stoi(hexCode.substr(3, 2), nullptr, 16);
+        color.b = std::stoi(hexCode.substr(5, 2), nullptr, 16);
+        return color;
     }
 
+public:
+// helper methods - to change things at runtime - like wind and gravity and all
+    int setWind(float left, float right) {
+        howMuchToMoveLeftPerIteration = left;
+        howMuchToMoveRightPerIteration = right;
+        return 0;
+    }
 
+    int setGravity(float down) {
+        howMuchToMoveDownPerIteration = down;
+        return 0;
+    }
+
+    int setLift(float up) {
+        howMuchToMoveTopPerIteration = up;
+        return 0;
+    }
+
+    int setBallonIlluminationGradient(std::string colorA, std::string colorB) {
+        ballonIllumationGradient = makeIlluminationGradient(convertHexToRGB(colorA), convertHexToRGB(colorB), 0,8);
+        return 0;
+    }
+
+    int setElementIlluminationGradient(std::string colorA, std::string colorB) {
+        elementIllumationGradient = makeIlluminationGradient(convertHexToRGB(colorA), convertHexToRGB(colorB), 3,11);
+        return 0;
+    }
+
+    int setBallonColor(std::string hexCode) {
+        ballonColor = convertHexToRGB(hexCode);
+        return 0;
+    }
+
+    int setElementColor(std::string hexCode) {
+        elementColor = convertHexToRGB(hexCode);
+        return 0;
+    }
 };
-
-int main() {
-    Glyntern lantern(5, 10); // Create a Glyntern object at row 5, column 10
-    return 0;
-}
